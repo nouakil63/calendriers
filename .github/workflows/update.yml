@@ -18,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
   pages: write
   id-token: write
 
@@ -83,7 +84,31 @@ jobs:
         with:
           path: public
 
+      # GitHub met parfois quelques secondes à lister l'artefact qu'il vient de
+      # recevoir ; deploy-pages échoue alors aussitôt (« Found 0 artifact(s) »).
+      - name: Attendre que l'artefact soit visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            N=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '.total_count' 2>/dev/null) || N=0
+            if [ "$N" -gt 0 ] 2>/dev/null; then echo "✅ Artefact visible (essai $i)"; exit 0; fi
+            echo "Essai $i : artefact pas encore visible, nouvel essai dans 5 s"
+            sleep 5
+          done
+          echo "::warning::Artefact toujours invisible après 1 min, déploiement tenté quand même"
+
       - name: Déployer sur GitHub Pages
+        id: deploiement
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Pause avant le second essai
+        if: steps.deploiement.outcome == 'failure'
+        run: sleep 30
+
+      - name: Déployer sur GitHub Pages (second essai)
+        if: steps.deploiement.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       - name: Vérifier l'adresse publique (conditions Booking)
